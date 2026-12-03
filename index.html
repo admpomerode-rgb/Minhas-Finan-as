@@ -229,6 +229,9 @@ function saldoDivida(d){ let s=Number(d.saldoInicial)||0; (d.movs||[]).forEach(m
 function baseDivida(d){ let b=Number(d.saldoInicial)||0; (d.movs||[]).forEach(m=>{ if(m.tipo==='acrescimo') b+=m.valor; }); return Math.max(b,Number(d.valorOriginal)||0); }
 function pagoDivida(d){ return r2((d.movs||[]).filter(m=>m.tipo==='pagamento').reduce((s,m)=>s+m.valor,0)); }
 function pagoNoMes(d,ym){ return r2((d.movs||[]).filter(m=>m.tipo==='pagamento'&&m.data.slice(0,7)===ym).reduce((s,m)=>s+m.valor,0)); }
+function acordoAtivo(d){ const a=d.acordo; return a&&a.status==='pendente'?a:null; }
+function acordoVencido(d){ const a=acordoAtivo(d); return !!a&&a.prazo<hojeISO(); }
+function acordoFalta(d){ const a=acordoAtivo(d); return a?Math.max(0,r2(saldoDivida(d)-a.desconto)):0; }
 const TIPOS_DIVIDA=['Cartão de crédito','Empréstimo','Financiamento','Cheque especial / limite','Parcelamento de compra','Dívida com pessoa','Imposto / atrasado','Outro'];
 
 /* ---------- navegação ---------- */
@@ -248,7 +251,8 @@ function vResumo(){
   ativas.forEach(d=>{ const dia=parseInt(d.diaVenc)||0; const parc=Number(d.valorParcela)||0; if(parc>0){ const falta=Math.max(0,Math.min(parc,saldoDivida(d))-pagoNoMes(d,ym)); aPagarMes+=falta; }
     if(dia>0){ let ano=+ym.slice(0,4), mes=+ym.slice(5,7); let data=ano+'-'+String(mes).padStart(2,'0')+'-'+String(Math.min(dia,28)).padStart(2,'0'); const pagoMes=parc>0&&pagoNoMes(d,ym)>=Math.min(parc,saldoDivida(d)+pagoNoMes(d,ym))-0.01;
       if(pagoMes){ mes++; if(mes>12){mes=1;ano++;} data=ano+'-'+String(mes).padStart(2,'0')+'-'+String(Math.min(dia,28)).padStart(2,'0'); }
-      venc.push({d,data,atras:data<hoje}); } });
+      venc.push({d,data,atras:data<hoje}); }
+    const ac=acordoAtivo(d); if(ac&&!acordoVencido(d)) venc.push({d,data:ac.prazo,atras:false,acordo:true}); });
   venc.sort((a,b)=>a.data.localeCompare(b.data));
   const porTipo={}; ativas.forEach(d=>{ porTipo[d.tipo]=(porTipo[d.tipo]||0)+saldoDivida(d); });
   const tiposOrd=Object.entries(porTipo).sort((a,b)=>b[1]-a[1]);
@@ -265,7 +269,7 @@ function vResumo(){
     <div class="kpi blue"><div class="l">Saldo nas contas</div><div class="v ${cls(saldoTot)}">${brl(saldoTot)}</div></div>
     <div class="kpi amber"><div class="l">Contas − dívidas</div><div class="v ${cls(liquido)}">${brl(liquido)}</div></div>
   </div>
-  ${venc.length?`<div class="card"><h3>Próximos vencimentos</h3>${venc.slice(0,6).map(x=>`<div class="lista-item" onclick="abrirDivida('${x.d.id}')"><div class="grow"><b class="ell">${esc(x.d.credor)}</b><div class="sub">${esc(x.d.tipo)} · dia ${esc(x.d.diaVenc)}</div></div><div style="text-align:right"><div class="neg" style="font-weight:800">${x.d.valorParcela?brl(Math.min(x.d.valorParcela,saldoDivida(x.d))):brl(saldoDivida(x.d))}</div><span class="pill ${x.atras?'r':'b'}">${x.atras?'Atrasada':fmtData(x.data)}</span></div></div>`).join('')}</div>`:''}
+  ${venc.length?`<div class="card"><h3>Próximos vencimentos</h3>${venc.slice(0,6).map(x=>`<div class="lista-item" onclick="abrirDivida('${x.d.id}')"><div class="grow"><b class="ell">${esc(x.d.credor)}</b><div class="sub">${x.acordo?'🤝 Acordo de '+esc(x.d.acordo.pct)+'% de desconto':esc(x.d.tipo)+' · dia '+esc(x.d.diaVenc)}</div></div><div style="text-align:right"><div class="${x.acordo?'pos':'neg'}" style="font-weight:800">${x.acordo?brl(acordoFalta(x.d)):x.d.valorParcela?brl(Math.min(x.d.valorParcela,saldoDivida(x.d))):brl(saldoDivida(x.d))}</div><span class="pill ${x.atras?'r':'b'}">${x.atras?'Atrasada':fmtData(x.data)}</span></div></div>`).join('')}</div>`:''}
   ${tiposOrd.length?`<div class="card"><h3>Dívidas por tipo</h3>${tiposOrd.map(([t,v])=>`<div style="margin:8px 0"><div class="row"><b class="grow">${esc(t)}</b><b class="neg">${brl(v)}</b></div><div class="bar r"><i style="width:${Math.max(3,Math.round(v/total*100))}%"></i></div></div>`).join('')}</div>`:''}
   ${credOrd.length?`<div class="card"><h3>Quem eu mais devo</h3>${credOrd.map(([c,v])=>`<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="ini" style="background:${corDe(c)};width:34px;height:34px;font-size:13px">${esc(inicial(c))}</div><b class="grow ell">${esc(c)}</b><b class="neg">${brl(v)}</b></div>`).join('')}</div>`:''}
   ${!ds.length?`<div class="card vazio">Nenhuma dívida cadastrada ainda.<br><br><button class="btn" onclick="irAba('dividas')">Cadastrar a primeira dívida</button></div>`:''}`;
@@ -278,7 +282,7 @@ function vDividas(){
   $('tit').textContent='Dívidas';
   $('view').innerHTML=`<div class="row" style="margin-bottom:10px"><div class="grow"><div class="sub">Saldo devedor</div><div class="big neg" style="font-size:26px">${brl(total)}</div></div><button class="btn verde" onclick="editarDivida()">+ Nova dívida</button></div>
   <div class="chips">${[['ativas','Em aberto'],['quitadas','Quitadas'],['todas','Todas']].map(c=>`<button class="chip ${filtroDiv===c[0]?'on':''}" onclick="filtroDiv='${c[0]}';desenhar()">${c[1]}</button>`).join('')}</div>
-  <div class="card">${ds.length?ds.map(({d,s})=>{ const base=baseDivida(d), pct=base>0?Math.min(100,Math.round((base-s)/base*100)):0; return `<div class="lista-item" onclick="abrirDivida('${d.id}')"><div class="ini" style="background:${corDe(d.credor)}">${esc(inicial(d.credor))}</div><div class="grow"><b class="ell">${esc(d.credor)}</b><div class="sub ell">${esc(d.tipo)}${d.descricao?' · '+esc(d.descricao):''}${d.diaVenc?' · vence dia '+esc(d.diaVenc):''}</div><div class="bar" style="margin-top:5px;height:8px"><i style="width:${pct}%"></i></div></div><div style="text-align:right"><div class="${s>0.005?'neg':'pos'}" style="font-weight:900">${s>0.005?brl(s):'Quitada ✔'}</div><div class="sub">${pct}% pago</div></div></div>`; }).join(''):'<div class="vazio">Nada por aqui.</div>'}</div>`;
+  <div class="card">${ds.length?ds.map(({d,s})=>{ const base=baseDivida(d), pct=base>0?Math.min(100,Math.round((base-s)/base*100)):0; return `<div class="lista-item" onclick="abrirDivida('${d.id}')"><div class="ini" style="background:${corDe(d.credor)}">${esc(inicial(d.credor))}</div><div class="grow"><b class="ell">${esc(d.credor)}</b><div class="sub ell">${esc(d.tipo)}${d.descricao?' · '+esc(d.descricao):''}${d.diaVenc?' · vence dia '+esc(d.diaVenc):''}</div><div class="bar" style="margin-top:5px;height:8px"><i style="width:${pct}%"></i></div></div><div style="text-align:right"><div class="${s>0.005?'neg':'pos'}" style="font-weight:900">${s>0.005?brl(s):'Quitada ✔'}</div><div class="sub">${pct}% pago</div>${acordoAtivo(d)?`<div class="sub" style="color:${acordoVencido(d)?'var(--verm)':'var(--verde)'};font-weight:800">🤝 ${acordoVencido(d)?'acordo vencido':'acordo até '+fmtData(d.acordo.prazo)}</div>`:''}</div></div>`; }).join(''):'<div class="vazio">Nada por aqui.</div>'}</div>`;
 }
 function editarDivida(id){
   const d=id?dividas().find(x=>x.id===id):null;
@@ -304,23 +308,54 @@ function abrirDivida(id){
   const movs=(d.movs||[]).slice().sort((a,b)=>b.data.localeCompare(a.data));
   bg.innerHTML=`<div class="sheet"><div class="row"><div class="ini" style="background:${corDe(d.credor)}">${esc(inicial(d.credor))}</div><div class="grow"><h2 class="ell">${esc(d.credor)}</h2><div class="sub">${esc(d.tipo)}${d.descricao?' · '+esc(d.descricao):''}</div></div></div>
   <div class="card" style="margin-top:12px"><div class="sub">Saldo devedor</div><div class="big ${s>0.005?'neg':'pos'}">${s>0.005?brl(s):'Quitada ✔'}</div><div class="bar" style="margin:8px 0"><i style="width:${pct}%"></i></div><div class="sub">${pct}% pago · pago até agora ${brl(pagoDivida(d))}${d.valorParcela?' · parcela '+brl(d.valorParcela):''}${d.diaVenc?' · vence dia '+esc(d.diaVenc):''}</div>${d.obs?`<div class="sub" style="margin-top:6px">📝 ${esc(d.obs)}</div>`:''}</div>
-  <div class="btns">${s>0.005?`<button class="btn verde" onclick="pagarDivida('${d.id}')">💵 Pagar</button>`:''}<button class="btn cinza" onclick="acrescimoDivida('${d.id}')">➕ Juros / multa</button><button class="btn cinza" onclick="editarDivida('${d.id}')">✏️ Editar</button><button class="btn verm sm" onclick="excluirDivida('${d.id}')">Excluir</button></div>
+  ${acordoHTML(d)}
+  <div class="btns">${s>0.005?`<button class="btn verde" onclick="pagarDivida('${d.id}')">💵 Pagar</button>`:''}${s>0.005&&(!acordoAtivo(d)||acordoVencido(d))?`<button class="btn cinza" onclick="acordoDivida('${d.id}')">🤝 Acordo de desconto</button>`:''}<button class="btn cinza" onclick="acrescimoDivida('${d.id}')">➕ Juros / multa</button><button class="btn cinza" onclick="editarDivida('${d.id}')">✏️ Editar</button><button class="btn verm sm" onclick="excluirDivida('${d.id}')">Excluir</button></div>
   <h3 style="margin:16px 0 4px;font-size:14px;color:var(--soft);text-transform:uppercase">Histórico</h3>
-  ${movs.length?movs.map(m=>`<div class="lista-item" onclick="excluirMov('${d.id}','${m.id}')"><div class="grow"><b>${m.tipo==='pagamento'?'Pagamento':'Juros / multa'}</b><div class="sub">${fmtData(m.data)}${m.contaNome?' · saiu de '+esc(m.contaNome):(m.tipo==='pagamento'?' · sem conta':'')}${m.obs?' · '+esc(m.obs):''}</div></div><b class="${m.tipo==='pagamento'?'pos':'neg'}">${m.tipo==='pagamento'?'−':'+'} ${brl(m.valor)}</b></div>`).join('')+'<div class="sub" style="margin-top:6px">Toque em um item para excluir.</div>':'<div class="vazio">Nenhum pagamento ainda.</div>'}
+  ${movs.length?movs.map(m=>`<div class="lista-item" onclick="excluirMov('${d.id}','${m.id}')"><div class="grow"><b>${m.tipo==='pagamento'?'Pagamento':m.tipo==='desconto'?'Desconto do acordo':'Juros / multa'}</b><div class="sub">${fmtData(m.data)}${m.contaNome?' · saiu de '+esc(m.contaNome):(m.tipo==='pagamento'?' · sem conta':'')}${m.obs?' · '+esc(m.obs):''}</div></div><b class="${m.tipo!=='acrescimo'?'pos':'neg'}">${m.tipo!=='acrescimo'?'−':'+'} ${brl(m.valor)}</b></div>`).join('')+'<div class="sub" style="margin-top:6px">Toque em um item para excluir.</div>':'<div class="vazio">Nenhum pagamento ainda.</div>'}
   <button class="btn cinza full" style="margin-top:14px" id="dFecha">Fechar</button></div>`;
   bg.onclick=e=>{ if(e.target===bg) fechar(); }; $('raiz').appendChild(bg); sheetAtual=bg; $('dFecha').onclick=fechar;
 }
 function pagarDivida(id){
   const d=dividas().find(x=>x.id===id); const s=saldoDivida(d); const cs=contas().filter(c=>!c.arquivada);
-  formulario({titulo:'Pagar — '+d.credor,subtitulo:'Saldo devedor: <b>'+brl(s)+'</b>',campos:[
-    {id:'valor',tipo:'money',rotulo:'Valor pago (R$)',valor:dec(d.valorParcela&&d.valorParcela<s?d.valorParcela:s)},
+  formulario({titulo:'Pagar — '+d.credor,subtitulo:'Saldo devedor: <b>'+brl(s)+'</b>'+(acordoAtivo(d)&&!acordoVencido(d)?'<br>🤝 Acordo: pague <b>'+brl(acordoFalta(d))+'</b> até '+fmtData(d.acordo.prazo)+' e o restante é perdoado.':''),campos:[
+    {id:'valor',tipo:'money',rotulo:'Valor pago (R$)',valor:dec(acordoAtivo(d)&&!acordoVencido(d)?acordoFalta(d):(d.valorParcela&&d.valorParcela<s?d.valorParcela:s))},
     {id:'data',tipo:'date',rotulo:'Data do pagamento',valor:hojeISO()},
     {id:'contaId',tipo:'select',rotulo:'De qual conta saiu o dinheiro?',opcoes:[['','Não saiu de nenhuma conta (só abater a dívida)']].concat(cs.map(c=>[c.id,c.nome+' ('+brl(saldoConta(c.id))+')'])),valor:cs[0]?cs[0].id:''},
     {id:'obs',rotulo:'Observação (opcional)',valor:'',max:100}],ok:'Registrar pagamento',
     onOk:async v=>{ const val=r2(num(v.valor)); if(!(val>0)) return erro('Informe o valor pago.'); if(!v.data) return erro('Informe a data.'); if(val>s+0.01) return erro('O valor ('+brl(val)+') é maior que o saldo da dívida ('+brl(s)+').\nSe teve juros ou multa, registre em "Juros / multa" primeiro.');
       const lista=dividas(), dv=lista.find(x=>x.id===id), mov={id:uid('mv'),tipo:'pagamento',valor:val,data:v.data,obs:v.obs};
       if(v.contaId){ const c=contas().find(x=>x.id===v.contaId); const l={id:uid('l'),contaId:c.id,data:v.data,tipo:'saida',valor:val,descricao:'Pagamento — '+d.credor+(v.obs?' · '+v.obs:''),origem:'divida',dividaId:id,movId:mov.id}; mov.contaNome=c.nome; mov.lancId=l.id; if(!(await gravarLanc(lancs().concat([l])))) return false; }
-      dv.movs=(dv.movs||[]).concat([mov]); if(!(await gravar('dividas',lista))) return false; fechar(); desenhar(); await aviso(saldoDivida(dv)<=0.005?'Dívida quitada! 🎉':'Pagamento registrado.','ok'); abrirDivida(id); } });
+      dv.movs=(dv.movs||[]).concat([mov]); let acordoOk=false;
+      const ac=acordoAtivo(dv); if(ac&&v.data<=ac.prazo){ const resto=saldoDivida(dv); if(resto>0.005&&resto-ac.desconto<=0.01){ dv.movs.push({id:uid('mv'),tipo:'desconto',valor:resto,data:v.data,obs:'Acordo de '+ac.pct+'% de desconto'}); ac.status='cumprido'; ac.cumpridoEm=v.data; acordoOk=true; } }
+      if(!(await gravar('dividas',lista))) return false; fechar(); desenhar(); await aviso(acordoOk?'Acordo cumprido! Dívida quitada com desconto. 🎉':saldoDivida(dv)<=0.005?'Dívida quitada! 🎉':'Pagamento registrado.','ok'); abrirDivida(id); } });
+}
+function acordoHTML(d){
+  const a=d.acordo; if(!a) return '';
+  if(a.status==='cumprido') return `<div class="card" style="border:2px solid var(--verde)"><b class="pos">🤝 Acordo cumprido ✔</b><div class="sub">Desconto de ${esc(a.pct)}% · você pagou ${brl(a.valorPagar)} e o credor perdoou ${brl(a.desconto)}${a.cumpridoEm?' · em '+fmtData(a.cumpridoEm):''}</div></div>`;
+  if(a.status!=='pendente') return '';
+  const venc=acordoVencido(d);
+  return `<div class="card" style="border:2px solid ${venc?'var(--verm)':'var(--verde)'}"><b class="${venc?'neg':'pos'}">🤝 Acordo de ${esc(a.pct)}% de desconto ${venc?'— VENCIDO':''}</b>
+  <div class="sub" style="margin-top:4px">${venc?'O prazo acabou em <b>'+fmtData(a.prazo)+'</b>. O desconto não vale mais, a dívida continua com o saldo cheio.':'Pague <b>'+brl(acordoFalta(d))+'</b> até <b>'+fmtData(a.prazo)+'</b> e o credor perdoa o resto ('+brl(a.desconto)+').'}</div>${a.obs?`<div class="sub">📝 ${esc(a.obs)}</div>`:''}
+  <button class="btn verm sm" style="margin-top:8px" onclick="cancelarAcordo('${d.id}')">Cancelar acordo</button></div>`;
+}
+function acordoDivida(id){
+  const d=dividas().find(x=>x.id===id), s=saldoDivida(d); const p=new Date(); p.setDate(p.getDate()+15);
+  const prazoPad=p.getFullYear()+'-'+String(p.getMonth()+1).padStart(2,'0')+'-'+String(p.getDate()).padStart(2,'0');
+  const calc=pct=>{ const x=num(pct); if(!(x>0&&x<=100)) return 'Informe o percentual de desconto.'; const pagar=r2(s*(1-x/100)); return 'Você paga <b>'+brl(pagar)+'</b> e o credor perdoa <b>'+brl(r2(s-pagar))+'</b>.'; };
+  const bg=formulario({titulo:'Acordo de desconto — '+d.credor,subtitulo:'Saldo devedor hoje: <b>'+brl(s)+'</b>',campos:[
+    {id:'pct',tipo:'int',rotulo:'Desconto oferecido pelo credor (%)',valor:'95',max:6},
+    {tipo:'aviso',id:'calc',html:calc('95')},
+    {id:'prazo',tipo:'date',rotulo:'Pagar até (prazo do acordo)',valor:prazoPad},
+    {id:'obs',rotulo:'Observação (opcional)',valor:'',max:120,ph:'Ex.: proposta por e-mail em 02/12'}],ok:'Registrar acordo',
+    onOk:async v=>{ const x=num(v.pct); if(!(x>0&&x<=100)) return erro('Informe o desconto em %, de 1 a 100.'); if(!v.prazo) return erro('Informe até quando vale o acordo.'); if(v.prazo<hojeISO()) return erro('O prazo não pode ser uma data que já passou.');
+      const lista=dividas(), dv=lista.find(z=>z.id===id), pagar=r2(s*(1-x/100));
+      dv.acordo={status:'pendente',pct:String(x).replace('.',','),saldoBase:s,valorPagar:pagar,desconto:r2(s-pagar),prazo:v.prazo,criadoEm:hojeISO(),obs:v.obs};
+      if(!(await gravar('dividas',lista))) return false; fechar(); desenhar(); await aviso('Acordo registrado.\nPague '+brl(pagar)+' até '+fmtData(v.prazo)+' e o credor perdoa '+brl(r2(s-pagar))+'.','ok'); abrirDivida(id); } });
+  const el=bg.querySelector('#f_pct'), av=bg.querySelector('.aviso'); el.addEventListener('input',()=>{ av.innerHTML=calc(el.value); });
+}
+async function cancelarAcordo(id){
+  const lista=dividas(), d=lista.find(x=>x.id===id); if(!(await confirmar('Cancelar o acordo de desconto desta dívida?\nO saldo continua como está.','Sim, cancelar'))) return;
+  d.acordo=null; if(!(await gravar('dividas',lista))) return; desenhar(); abrirDivida(id);
 }
 function acrescimoDivida(id){
   const d=dividas().find(x=>x.id===id);
@@ -329,9 +364,9 @@ function acrescimoDivida(id){
 }
 async function excluirMov(dId,mId){
   const lista=dividas(), d=lista.find(x=>x.id===dId), m=(d.movs||[]).find(x=>x.id===mId); if(!m) return;
-  if(!(await confirmar('Excluir este '+(m.tipo==='pagamento'?'pagamento':'acréscimo')+' de '+brl(m.valor)+'?'+(m.lancId?'\nA saída na conta também será apagada.':''),'Sim, excluir'))) return;
+  if(!(await confirmar('Excluir este '+(m.tipo==='pagamento'?'pagamento':m.tipo==='desconto'?'desconto do acordo':'acréscimo')+' de '+brl(m.valor)+'?'+(m.lancId?'\nA saída na conta também será apagada.':'')+(m.tipo==='desconto'?'\nO acordo volta a ficar pendente.':''),'Sim, excluir'))) return;
   if(m.lancId&&!(await gravarLanc(lancs().filter(l=>l.id!==m.lancId)))) return;
-  d.movs=d.movs.filter(x=>x.id!==mId); if(!(await gravar('dividas',lista))) return; desenhar(); abrirDivida(dId);
+  d.movs=d.movs.filter(x=>x.id!==mId); if(m.tipo==='desconto'&&d.acordo&&d.acordo.status==='cumprido') d.acordo.status='pendente'; if(!(await gravar('dividas',lista))) return; desenhar(); abrirDivida(dId);
 }
 async function excluirDivida(id){
   const d=dividas().find(x=>x.id===id); if(!(await confirmar('Excluir a dívida "'+d.credor+'" e todo o histórico dela?'+((d.movs||[]).some(m=>m.lancId)?'\nAs saídas nas contas também serão apagadas.':''),'Sim, excluir'))) return;
